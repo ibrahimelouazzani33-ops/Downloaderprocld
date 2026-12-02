@@ -39,7 +39,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 
-// accent[0]=blue  [1]=pink/red  [2]=green  [3]=amber
 val NEON = intArrayOf(0xFF4DA3FF.toInt(), 0xFFFF5C8A.toInt(), 0xFF34D399.toInt(), 0xFFFFB84D.toInt())
 val ORANGE = 0xFFFF8A3D.toInt()
 val PURPLE = 0xFF8B5CF6.toInt()
@@ -742,7 +741,7 @@ class MainActivity : Activity() {
             }
         }
         val heights = sizes.descendingKeySet().toList()
-        var sel = QV[qi].let { t -> if (t == -1) -1 else if (heights.isEmpty()) 4320 else (heights.firstOrNull { it <= t } ?: heights.last()) }
+        var sel = QV[qi].let { t -> if (t == -1) -1 else if (heights.isEmpty()) 4320 else (heights.firstOrNull { x -> x <= t } ?: heights.last()) }
 
         // الصورة المصغرة
         val sw = resources.displayMetrics.widthPixels - dp(32)
@@ -757,12 +756,15 @@ class MainActivity : Activity() {
         if (upl.isNotEmpty()) body.addView(tv(upl + (if (src.isNotEmpty()) "  •  $src" else ""), 12f, GRAY), lp(t = 4))
 
         // الإحصائيات
-        fun stat(k: Int, label: String, value: String, c: Int): LinearLayout = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; background = shape(CARD, 18, 1, STROKE); setPadding(dp(12), dp(12), dp(12), dp(12))
-            addView(Ico(context, k, c), LinearLayout.LayoutParams(dp(24), dp(24)))
-            val c2 = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            c2.addView(tv(label, 11f, GRAY)); c2.addView(tv(value, 14f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-            addView(c2, lp(w = 0, wt = 1f, s = 10))
+        fun stat(k: Int, label: String, value: String, c: Int): LinearLayout {
+            val box = LinearLayout(this)
+            box.gravity = Gravity.CENTER_VERTICAL; box.background = shape(CARD, 18, 1, STROKE); box.setPadding(dp(12), dp(12), dp(12), dp(12))
+            box.addView(Ico(this, k, c), LinearLayout.LayoutParams(dp(24), dp(24)))
+            val c2 = LinearLayout(this); c2.orientation = LinearLayout.VERTICAL
+            c2.addView(tv(label, 11f, GRAY))
+            c2.addView(tv(value, 14f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            box.addView(c2, lp(w = 0, wt = 1f, s = 10))
+            return box
         }
         val stats = listOf(
             stat(11, "المدة", if (dur > 0) fmtDur(dur) else "—", NEON[0]),
@@ -771,9 +773,9 @@ class MainActivity : Activity() {
             stat(14, "تاريخ الرفع", dt, ORANGE),
             stat(15, "أعلى دقة", if (bestH > 0) qLabel(bestH) + (if (topFps > 30) " • ${topFps}fps" else "") else "—", NEON[2]),
             stat(16, "المصدر", src.ifEmpty { "—" }, NEON[3]))
-        stats.chunked(2).forEach { row ->
+        for (pair in stats.chunked(2)) {
             val r = LinearLayout(this)
-            row.forEachIndexed { i, v -> r.addView(v, lp(w = 0, wt = 1f, e = if (i == 0) 8 else 0)) }
+            pair.forEachIndexed { i, v -> r.addView(v, lp(w = 0, wt = 1f, e = if (i == 0) 8 else 0)) }
             body.addView(r, lp(t = 10))
         }
 
@@ -781,45 +783,48 @@ class MainActivity : Activity() {
         body.addView(tv("اختر الجودة", 15f, Color.WHITE, true), lp(t = 22, b = 8))
         val items = ArrayList<Triple<Int, String, String>>()
         if (heights.isEmpty()) items.add(Triple(4320, "أفضل جودة", "تلقائي"))
-        heights.forEach { h -> items.add(Triple(h, qLabel(h), fmtSize(sizes[h] ?: 0L) + (if ((fpsM[h] ?: 0) > 30) " • ${fpsM[h]}fps" else ""))) }
+        for (h in heights) items.add(Triple(h, qLabel(h), fmtSize(sizes[h] ?: 0L) + (if ((fpsM[h] ?: 0) > 30) " • ${fpsM[h]}fps" else "")))
         items.add(Triple(-1, "MP3", "~" + fmtSize(audioBest)))
         val chipV = ArrayList<Pair<LinearLayout, Int>>()
         var dlTxt: TextView? = null
         fun paint() {
-            chipV.forEach { (v, h) ->
-                val on = h == sel
+            for (pr in chipV) {
+                val v = pr.first; val on = pr.second == sel
                 v.background = if (on) grad(18) else shape(0x22FFFFFF, 18, 1, 0x44FFFFFF)
                 (v.getChildAt(0) as TextView).setTextColor(Color.WHITE)
                 (v.getChildAt(1) as TextView).setTextColor(if (on) Color.WHITE else GRAY)
             }
             dlTxt?.text = "تحميل بجودة " + (if (sel == 4320 && heights.isEmpty()) "أفضل متاح" else qLabel(sel))
         }
-        items.chunked(3).forEach { row ->
+        for (rowItems in items.chunked(3)) {
             val r = LinearLayout(this)
-            row.forEachIndexed { i, it ->
-                val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true
-                    setPadding(dp(6), dp(12), dp(6), dp(12)) }
-                c.addView(tv(it.second, 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
-                c.addView(tv(it.third, 10f, GRAY).apply { gravity = Gravity.CENTER })
-                c.setOnClickListener { beep(); sel = it.first; paint() }
-                press(c); chipV.add(c to it.first)
+            rowItems.forEachIndexed { i, item ->
+                val c = LinearLayout(this)
+                c.orientation = LinearLayout.VERTICAL; c.gravity = Gravity.CENTER; c.isClickable = true
+                c.setPadding(dp(6), dp(12), dp(6), dp(12))
+                c.addView(tv(item.second, 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+                c.addView(tv(item.third, 10f, GRAY).apply { gravity = Gravity.CENTER })
+                val chosen = item.first
+                c.setOnClickListener { beep(); sel = chosen; paint() }
+                press(c); chipV.add(Pair(c, chosen))
                 r.addView(c, lp(w = 0, wt = 1f, e = if (i < 2) 8 else 0))
             }
-            repeat(3 - row.size) { r.addView(View(this), lp(w = 0, wt = 1f)) }
+            repeat(3 - rowItems.size) { r.addView(View(this), lp(w = 0, wt = 1f)) }
             body.addView(r, lp(b = 8))
         }
 
         // تفاصيل تقنية
-        val det = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = shape(CARD, 20, 1, STROKE); setPadding(dp(14), dp(10), dp(14), dp(10)) }
-        fun row(a: String, b: String) {
-            val r = LinearLayout(this).apply { setPadding(0, dp(7), 0, dp(7)) }
+        val det = LinearLayout(this)
+        det.orientation = LinearLayout.VERTICAL; det.background = shape(CARD, 20, 1, STROKE); det.setPadding(dp(14), dp(10), dp(14), dp(10))
+        fun drow(a: String, b: String) {
+            val r = LinearLayout(this); r.setPadding(0, dp(7), 0, dp(7))
             r.addView(tv(a, 12f, GRAY), lp(w = 0, wt = 1f)); r.addView(tv(b, 13f, Color.WHITE, true)); det.addView(r)
         }
-        row("القناة / الناشر", upl.ifEmpty { "—" })
-        row("ترميز الفيديو", vCodec.ifEmpty { "—" })
-        row("ترميز الصوت", aCodec.ifEmpty { "—" })
-        row("أعلى FPS", if (topFps > 0) topFps.toString() else "—")
-        row("عدد الصيغ المتاحة", fm.length().toString())
+        drow("القناة / الناشر", upl.ifEmpty { "—" })
+        drow("ترميز الفيديو", vCodec.ifEmpty { "—" })
+        drow("ترميز الصوت", aCodec.ifEmpty { "—" })
+        drow("أعلى FPS", if (topFps > 0) topFps.toString() else "—")
+        drow("عدد الصيغ المتاحة", fm.length().toString())
         body.addView(det, lp(t = 14))
         if (desc.isNotBlank()) {
             body.addView(tv("الوصف", 15f, Color.WHITE, true), lp(t = 18, b = 6))
@@ -830,8 +835,11 @@ class MainActivity : Activity() {
         val dl = btn(0, "", Color.WHITE, true, true) {
             val j = Job(url, ++counter); j.q = sel; j.name = title.take(80); j.thumb = bmp
             buildCard(j); updateEmpty(); run(j); d.dismiss(); toast("بدأ التحميل")
-        }.apply { setPadding(dp(14), dp(16), dp(14), dp(16)) }
-        dlTxt = (dl.getChildAt(1) as? TextView) ?: tv("", 14f, Color.WHITE, true).also { dl.addView(it, lp(w = -2, s = 8)) }
+        }
+        dl.setPadding(dp(14), dp(16), dp(14), dp(16))
+        val dlLabel = tv("", 14f, Color.WHITE, true)
+        dl.addView(dlLabel, lp(w = -2, s = 8))
+        dlTxt = dlLabel
         paint()
         body.addView(dl, lp(t = 20))
     }
