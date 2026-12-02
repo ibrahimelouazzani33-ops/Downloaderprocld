@@ -18,6 +18,8 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.*
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -162,6 +164,7 @@ class Job(val url: String, val n: Int) {
     @Volatile var state = 0      // 1 running, 2 paused, 3 done, 4 failed
     @Volatile var gen = 0
     var name = ""; var msg = ""; var auth = false; var q = 0
+    var direct: String? = null; var ref = ""; var hdrCookie = ""
     lateinit var card: View; lateinit var bar: Bar; lateinit var status: TextView
     lateinit var title: TextView; lateinit var act: LinearLayout
 }
@@ -193,6 +196,7 @@ class MainActivity : Activity() {
         text = t; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD }
     private fun lp(w: Int = -1, h: Int = -2, t: Int = 0, b: Int = 0, s: Int = 0, e: Int = 0, wt: Float = 0f) =
         LinearLayout.LayoutParams(w, h, wt).apply { topMargin = dp(t); bottomMargin = dp(b); marginStart = dp(s); marginEnd = dp(e) }
+    private fun safe(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().take(80).ifEmpty { "video" }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun press(v: View) {
@@ -217,6 +221,7 @@ class MainActivity : Activity() {
         if (label.isNotEmpty()) l.addView(tv(label, 14f, fg, true), lp(w = -2, s = 8))
         press(l); return l
     }
+    private fun sm(b: LinearLayout) = b.apply { setPadding(dp(10), dp(8), dp(10), dp(8)) }
 
     private fun paintChips() = chips.forEachIndexed { i, c ->
         val on = i == q
@@ -252,7 +257,6 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(44), dp(16), dp(28)) }
 
-        // header
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val logo = FrameLayout(this).apply { background = grad(14) }
         logo.addView(Ico(this, 0, Color.BLACK, 2.4f), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
@@ -275,7 +279,6 @@ class MainActivity : Activity() {
         col.addView(head)
         setEngine("جاري تهيئة المحرك…", NEON[3])
 
-        // input card
         val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
             background = shape(CARD, 20, 1, STROKE); setPadding(dp(14), dp(12), dp(14), dp(14)) }
         card.addView(tv("روابط الفيديو (حتى 10)", 12f, GRAY))
@@ -294,7 +297,6 @@ class MainActivity : Activity() {
         card.addView(r1, lp(t = 8))
         col.addView(card, lp(t = 18))
 
-        // quality
         col.addView(tv("الجودة", 12f, GRAY), lp(t = 16, b = 6))
         val qr = LinearLayout(this).apply { background = shape(0x22FFFFFF, 14, 1, 0x33FFFFFF); setPadding(dp(4), dp(4), dp(4), dp(4)) }
         listOf("4K", "1080p", "720p", "MP3").forEachIndexed { i, n ->
@@ -307,7 +309,6 @@ class MainActivity : Activity() {
         col.addView(btn(0, "ابدأ التحميل", Color.BLACK, true) { startAll() }.apply {
             setPadding(dp(14), dp(16), dp(14), dp(16)) }, lp(t = 18))
 
-        // downloads header
         val hr = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         hr.addView(tv("التحميلات", 17f, Color.WHITE, true), lp(w = 0, wt = 1f))
         hr.addView(btn(2, "مسح السجل", NEON[1]) { confirmClear() }.apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }, lp(w = -2))
@@ -432,6 +433,50 @@ class MainActivity : Activity() {
         d.setContentView(box); d.setOnDismissListener { wv.destroy() }; d.show()
     }
 
+    // ---------- sniffer: يلتقط رابط الفيديو المباشر من المتصفح ----------
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun sniff(j: Job) {
+        val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val found = java.util.Collections.synchronizedList(ArrayList<String>())
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(0xFF0D0724.toInt()) }
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(36), dp(12), dp(10)) }
+        val info = tv("أكّد العمر إن طُلب، ثم شغّل الفيديو ليتم التقاطه", 13f, Color.WHITE)
+        bar.addView(info, lp(w = 0, wt = 1f))
+        val wv = WebView(this)
+        val go = btn(0, "تحميل", NEON[2], true) {
+            val pick = found.lastOrNull { ".m3u8" in it.lowercase() && "master" in it.lowercase() }
+                ?: found.lastOrNull { ".m3u8" in it.lowercase() } ?: found.lastOrNull()
+            if (pick != null) {
+                j.direct = pick; j.ref = wv.url ?: j.url
+                j.hdrCookie = CookieManager.getInstance().getCookie(pick) ?: CookieManager.getInstance().getCookie(j.ref) ?: ""
+                val t = (wv.title ?: "").trim()
+                if (t.isNotEmpty()) j.name = safe(t)
+                saveCookies(saveUrls(j.url))
+                d.dismiss(); run(j)
+            }
+        }.apply { visibility = View.GONE }
+        bar.addView(btn(5, "", NEON[1]) { d.dismiss() }, lp(w = -2, e = 8))
+        bar.addView(go, lp(w = -2))
+        box.addView(bar); box.addView(wv, lp(h = 0, wt = 1f))
+        wv.settings.javaScriptEnabled = true; wv.settings.domStorageEnabled = true; wv.settings.userAgentString = ua
+        wv.settings.mediaPlaybackRequiresUserGesture = true
+        val cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(wv, true)
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val u = request?.url?.toString() ?: return null
+                val l = u.lowercase().substringBefore('?')
+                if ((l.endsWith(".m3u8") || l.endsWith(".mp4")) && !found.contains(u)) {
+                    found.add(u)
+                    ui.post { go.visibility = View.VISIBLE; info.text = "تم التقاط الفيديو ✔ اضغط تحميل" }
+                }
+                return null
+            }
+        }
+        wv.loadUrl(j.url)
+        d.setContentView(box); d.setOnDismissListener { wv.destroy() }; d.show()
+    }
+
     // ---------- history ----------
     private fun hist() = JSONArray(getSharedPreferences("h", 0).getString("a", "[]") ?: "[]")
     private fun saveHist(a: JSONArray) = getSharedPreferences("h", 0).edit().putString("a", a.toString()).apply()
@@ -494,10 +539,11 @@ class MainActivity : Activity() {
             3 -> { j.bar.visibility = View.GONE; j.status.setTextColor(NEON[2]); j.status.text = "تم الحفظ في Download/IBRA_Downloader"
                 j.act.addView(btn(2, "حذف", NEON[1]) { remove(j) }, lp(w = -2)) }
             else -> { j.bar.visibility = View.GONE; j.status.setTextColor(NEON[1]); j.status.text = j.msg
-                if (j.auth) j.act.addView(btn(9, "تحقق", NEON[3]) {
-                    openBrowser(loginUrl(j.url), saveUrls(j.url)) { run(j) } }, lp(w = -2, e = 8))
-                j.act.addView(btn(10, "إعادة", NEON[0]) { run(j) }, lp(w = -2, e = 8))
-                j.act.addView(btn(2, "حذف", NEON[1]) { remove(j) }, lp(w = -2)) }
+                if (j.auth) j.act.addView(sm(btn(9, "تحقق", NEON[3]) {
+                    openBrowser(loginUrl(j.url), saveUrls(j.url)) { run(j) } }), lp(w = -2, e = 6))
+                j.act.addView(sm(btn(4, "التقاط", NEON[2]) { sniff(j) }), lp(w = -2, e = 6))
+                j.act.addView(sm(btn(10, "إعادة", NEON[0]) { run(j) }), lp(w = -2, e = 6))
+                j.act.addView(sm(btn(2, "", NEON[1]) { remove(j) }), lp(w = -2)) }
         }
     }
 
@@ -531,11 +577,19 @@ class MainActivity : Activity() {
     }
 
     private fun exec(j: Job, dir: File, alt: Boolean, g: Int) {
-        val r = YoutubeDLRequest(j.url)
-        r.addOption("-o", dir.absolutePath + "/%(title).80s.%(ext)s")
+        val dUrl = j.direct
+        val r = YoutubeDLRequest(dUrl ?: j.url)
+        val outName = if (dUrl != null) safe(j.name.ifBlank { "video" }) else "%(title).80s"
+        r.addOption("-o", dir.absolutePath + "/" + outName + ".%(ext)s")
         r.addOption("--no-mtime"); r.addOption("--no-playlist"); r.addOption("--no-warnings")
         r.addOption("-c"); r.addOption("-N", "4")
-        if (cookieFile.exists() && cookieFile.length() > 40) { r.addOption("--cookies", cookieFile.absolutePath); r.addOption("--user-agent", ua) }
+        if (dUrl != null) {
+            r.addOption("--user-agent", ua)
+            if (j.ref.isNotEmpty()) r.addOption("--referer", j.ref)
+            if (j.hdrCookie.isNotEmpty()) r.addOption("--add-header", "Cookie:" + j.hdrCookie)
+        } else if (cookieFile.exists() && cookieFile.length() > 40) {
+            r.addOption("--cookies", cookieFile.absolutePath); r.addOption("--user-agent", ua)
+        }
         if (alt) r.addOption("--extractor-args", "youtube:player_client=android_vr")
         when (j.q) {
             0 -> { r.addOption("-f", "bv*+ba/b"); r.addOption("--merge-output-format", "mp4") }
@@ -577,13 +631,13 @@ class MainActivity : Activity() {
                 val low = raw.lowercase()
                 val (fr, auth) = when {
                     "not a bot" in low || "sign in" in low || "confirm you" in low -> "المنصة تطلب تحققاً بشرياً أو تسجيل دخول" to true
-                    "403" in low || "forbidden" in low -> "الموقع حجب الطلب (403). جرّب زر التحقق" to true
-                    "unsupported url" in low -> "الرابط غير مدعوم" to false
+                    "403" in low || "forbidden" in low -> "الموقع حجب الطلب (403). جرّب زر التقاط" to true
+                    "unsupported url" in low -> "الرابط غير مدعوم. جرّب زر التقاط" to false
                     "private" in low || "unavailable" in low || "removed" in low -> "الفيديو خاص أو غير متاح" to false
                     "resolve" in low || "timed out" in low || "connection" in low || "network" in low -> "تحقق من اتصال الإنترنت" to false
                     else -> ("فشل التحميل: " + raw.replace("ERROR:", "").trim().take(80)) to false
                 }
-                ui.post { j.state = 4; j.msg = fr; j.auth = auth; render(j); pushHist(j); nm.cancel(j.n); refreshService() }
+                ui.post { j.state = 4; j.msg = fr; j.auth = auth; j.direct = null; render(j); pushHist(j); nm.cancel(j.n); refreshService() }
                 return@execute
             }
             try { save(dir) } catch (e: Exception) {
