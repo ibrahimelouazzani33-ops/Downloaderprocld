@@ -19,6 +19,8 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.*
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -47,8 +49,9 @@ const val CARD = 0x331B2A4A
 const val STROKE = 0x664DA3FF
 const val GRAY = 0xFF9AA6C0.toInt()
 val QV = intArrayOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320, -1)
-val QL = listOf("144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "4K", "8K", "MP3")
 fun al(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+
+class QI(val h: Int, val label: String, val sub: String, val on: Boolean)
 
 class KeepAlive : Service() {
     override fun onBind(i: Intent?): IBinder? = null
@@ -128,6 +131,7 @@ class Ico(c: Context, var k: Int, col: Int, sw: Float = 2f) : View(c) {
             15 -> { cv.drawRoundRect(RectF(3f, 5f, 21f, 16f), 2f, 2f, p); cv.drawLine(9f, 20f, 15f, 20f, p); cv.drawLine(12f, 16f, 12f, 20f, p) }
             16 -> { cv.drawCircle(12f, 12f, 8f, p); cv.drawOval(RectF(8f, 4f, 16f, 20f), p); cv.drawLine(4f, 12f, 20f, 12f, p) }
             17 -> { cv.drawCircle(10.5f, 10.5f, 6f, p); cv.drawLine(15f, 15f, 20f, 20f, p) }
+            18 -> { cv.drawRoundRect(RectF(3f, 9f, 13f, 15f), 3f, 3f, p); cv.drawRoundRect(RectF(11f, 9f, 21f, 15f), 3f, 3f, p); cv.drawLine(9f, 12f, 15f, 12f, p) }
         }
     }
 }
@@ -284,13 +288,13 @@ class MainActivity : Activity() {
     private val jobs = ArrayList<Job>()
     private var counter = 0; private var muted = false
     @Volatile private var ready = false
-    private var qi = 5
-    private val chips = ArrayList<TextView>()
+    private var scanGen = 0
     private val tone by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }
     private val ua: String by lazy { WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace("Version/4.0 ", "") }
     private lateinit var root: FrameLayout; private lateinit var list: LinearLayout
     private lateinit var input: EditText; private lateinit var engTxt: TextView; private lateinit var engDot: View
     private lateinit var empty: LinearLayout; private lateinit var sIco: Ico
+    private lateinit var dash: LinearLayout; private lateinit var scrollV: ScrollView; private lateinit var dlHead: View
     private lateinit var nm: NotificationManager
 
     // ---------- helpers ----------
@@ -314,6 +318,7 @@ class MainActivity : Activity() {
     private fun fmtNum(n: Long): String = when { n < 0 -> "—"; n >= 1_000_000_000L -> "%.1fB".format(n / 1e9)
         n >= 1_000_000L -> "%.1fM".format(n / 1e6); n >= 1000L -> "%.1fK".format(n / 1e3); else -> n.toString() }
     private fun fmtSize(b: Long): String = if (b <= 0) "—" else if (b >= 1073741824L) "%.2f GB".format(b / 1073741824.0) else "%.1f MB".format(b / 1048576.0)
+    private fun firstUrl(s: String): String? = Regex("https?://\\S+").find(s)?.value
 
     @SuppressLint("ClickableViewAccessibility")
     private fun press(v: View) {
@@ -342,12 +347,6 @@ class MainActivity : Activity() {
     }
     private fun sm(b: LinearLayout) = b.apply { setPadding(dp(10), dp(8), dp(10), dp(8)) }
 
-    private fun paintChips() = chips.forEachIndexed { i, c ->
-        val on = i == qi
-        c.background = if (on) grad(18) else null
-        c.setTextColor(Color.WHITE)
-    }
-
     private fun setEngine(t: String, c: Int) { engTxt.text = t; engDot.background = shape(c, 10) }
 
     private fun plat(u: String): Pair<String, Int> {
@@ -373,7 +372,7 @@ class MainActivity : Activity() {
 
         root = FrameLayout(this); root.layoutDirection = View.LAYOUT_DIRECTION_RTL
         root.addView(RaysView(this))
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        scrollV = ScrollView(this).apply { isFillViewport = true }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(44), dp(16), dp(28)) }
 
         // header
@@ -396,66 +395,73 @@ class MainActivity : Activity() {
         col.addView(head)
         setEngine("جاري تهيئة المحرك…", NEON[3])
 
-        // input card
+        // ---- شريط الرابط ----
         val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
-            background = shape(CARD, 24, 1, STROKE); setPadding(dp(14), dp(12), dp(14), dp(14)) }
-        card.addView(tv("روابط الفيديو (حتى 10)", 12f, GRAY))
+            background = shape(CARD, 24, 1, STROKE); setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
+            background = shape(0x22FFFFFF, 18, 1, 0x44FFFFFF); setPadding(dp(12), 0, dp(6), 0) }
+        row.addView(Ico(this, 18, GRAY), LinearLayout.LayoutParams(dp(20), dp(20)))
         input = EditText(this).apply {
-            hint = "الصق الروابط هنا، رابط في كل سطر"; setHintTextColor(0x66FFFFFF); setTextColor(Color.WHITE)
-            textSize = 14f; background = null; minLines = 3; gravity = Gravity.START or Gravity.TOP
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START; isSingleLine = false
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_VARIATION_URI }
-        card.addView(input, lp(t = 4))
-        val r1 = LinearLayout(this)
-        r1.addView(btn(1, "لصق", NEON[0]) {
-            val t = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text
-            if (!t.isNullOrBlank()) input.append((if (input.text.isEmpty()) "" else "\n") + t)
-        }, lp(w = 0, wt = 1f, e = 8))
-        r1.addView(btn(2, "مسح", NEON[1]) { input.setText("") }, lp(w = 0, wt = 1f))
-        card.addView(r1, lp(t = 8))
-        val scan = btn(17, "فحص الجودات المتوفرة", NEON[3], loop = true) { openScan() }
+            hint = "الصق رابط الفيديو هنا"; setHintTextColor(0x66FFFFFF); setTextColor(Color.WHITE)
+            textSize = 14f; background = null; isSingleLine = true; maxLines = 1
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(8), dp(14), dp(8), dp(14))
+            setOnEditorActionListener { _, _, _ -> openScan(); true }
+        }
+        row.addView(input, lp(w = 0, wt = 1f))
+        val clr = FrameLayout(this).apply { isClickable = true; visibility = View.GONE
+            setOnClickListener { scanGen++; input.setText(""); showIdle() } }
+        clr.addView(Ico(this, 5, GRAY), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        row.addView(clr, lp(w = dp(36), h = dp(36)))
+        val pst = FrameLayout(this).apply { background = shape(al(NEON[0], 0x33), 14, 1, al(NEON[0], 0x88)); isClickable = true
+            setOnClickListener {
+                beep()
+                val t = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+                if (t.isNullOrBlank()) toast("الحافظة فارغة")
+                else { input.setText(firstUrl(t) ?: t.trim()); openScan() }
+            } }
+        pst.addView(Ico(this, 1, NEON[0]), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)); press(pst)
+        row.addView(pst, lp(w = dp(40), h = dp(40), s = 4))
+        card.addView(row)
+        val scan = btn(17, "فحص الجودات المتوفرة", Color.WHITE, true, true) { openScan() }
         scan.visibility = View.GONE
-        card.addView(scan, lp(t = 8))
-        col.addView(card, lp(t = 18))
+        card.addView(scan, lp(t = 10))
+        col.addView(card, lp(t = 16))
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val has = (s?.toString() ?: "").lines().any { it.trim().startsWith("http") }
+                val str = s?.toString() ?: ""
+                clr.visibility = if (str.isEmpty()) View.GONE else View.VISIBLE
+                val has = firstUrl(str) != null
                 if (has && scan.visibility != View.VISIBLE) { scan.alpha = 0f; scan.visibility = View.VISIBLE; scan.animate().alpha(1f).setDuration(250).start() }
                 else if (!has) scan.visibility = View.GONE
             }
         })
 
-        // quality bar
-        col.addView(tv("الجودة", 12f, GRAY), lp(t = 16, b = 6))
-        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; background = shape(0x22FFFFFF, 22, 1, 0x44FFFFFF) }
-        val qr = LinearLayout(this).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
-        QL.forEachIndexed { i, n ->
-            val c = tv(n, 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(10), dp(16), dp(10))
-                setOnClickListener { qi = i; paintChips() } }
-            chips.add(c); qr.addView(c, lp(w = -2, e = 4))
-        }
-        hs.addView(qr); paintChips(); col.addView(hs)
-        hs.post { hs.smoothScrollTo(max(0, chips[qi].left - dp(80)), 0) }
+        // ---- لوحة الفيديو (الصفحة الرئيسية) ----
+        dash = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(dash, lp(t = 16))
+        showIdle()
 
-        col.addView(btn(0, "ابدأ التحميل", Color.WHITE, true, true) { startAll() }.apply {
-            setPadding(dp(14), dp(16), dp(14), dp(16)) }, lp(t = 18))
-
+        // ---- التحميلات ----
         val hr = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         hr.addView(tv("التحميلات", 17f, Color.WHITE, true), lp(w = 0, wt = 1f))
         hr.addView(btn(2, "مسح السجل", NEON[1]) { confirmClear() }.apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }, lp(w = -2))
+        dlHead = hr
         col.addView(hr, lp(t = 26, b = 10))
 
-        empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, dp(30), 0, dp(30)) }
-        empty.addView(Ico(this, 0, al(GRAY, 0x88), 1.6f).apply { loop = true }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, dp(24), 0, dp(24)) }
+        empty.addView(Ico(this, 0, al(GRAY, 0x88), 1.6f).apply { loop = true }, LinearLayout.LayoutParams(dp(44), dp(44)))
         empty.addView(tv("لا توجد تحميلات بعد", 13f, GRAY), lp(w = -2, t = 10))
         col.addView(empty, lp())
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
             layoutTransition = LayoutTransition().apply { enableTransitionType(LayoutTransition.CHANGING) } }
         col.addView(list, lp())
 
-        scroll.addView(col); root.addView(scroll); setContentView(root)
+        scrollV.addView(col); root.addView(scrollV); setContentView(root)
         loadHistory()
 
         pool.execute {
@@ -607,12 +613,26 @@ class MainActivity : Activity() {
         d.setContentView(box); d.setOnDismissListener { wv.destroy() }; d.show()
     }
 
-    // ---------- لوحة الفيديو (الداشبورد) ----------
+    // ---------- لوحة الفيديو (inline) ----------
+    private fun showIdle() {
+        dash.removeAllViews()
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = shape(CARD, 24, 1, STROKE); setPadding(dp(20), dp(36), dp(20), dp(36)) }
+        val ic = FrameLayout(this).apply { background = shape(al(NEON[0], 0x22), 40, 1, al(NEON[0], 0x66)) }
+        ic.addView(Ico(this, 17, NEON[0], 2f).apply { loop = true }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+        l.addView(ic, lp(w = dp(80), h = dp(80)))
+        l.addView(tv("الصق رابط فيديو للبدء", 16f, Color.WHITE, true), lp(w = -2, t = 16))
+        l.addView(tv("ستظهر هنا الصورة المصغرة والتفاصيل وكل الجودات المتوفرة", 12f, GRAY).apply { gravity = Gravity.CENTER }, lp(t = 6))
+        dash.addView(l)
+    }
+
     private fun openScan() {
         if (!ready) { toast("المحرك قيد التحديث، انتظر لحظات"); return }
-        val u = input.text.lines().map { it.trim() }.firstOrNull { it.startsWith("http") }
+        val u = firstUrl(input.text.toString())
         if (u == null) { toast("الصق رابطاً صالحاً أولاً"); return }
-        openDashboard(u)
+        try { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0) } catch (_: Exception) {}
+        input.clearFocus()
+        scan(u)
     }
 
     private fun fetchInfo(url: String): JSONObject {
@@ -643,70 +663,57 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openDashboard(url: String) {
-        val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val fr = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL; setBackgroundColor(0xFF02030A.toInt()) }
-        fr.addView(RaysView(this))
-        val sc = ScrollView(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(40), dp(16), dp(28)) }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(tv("لوحة الفيديو", 19f, Color.WHITE, true), lp(w = 0, wt = 1f))
-        top.addView(btn(5, "", NEON[1]) { d.dismiss() }, lp(w = -2))
-        col.addView(top)
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(body, lp(t = 14))
-        sc.addView(col); fr.addView(sc); d.setContentView(fr); d.show()
-
-        fun load() {
-            body.removeAllViews()
-            val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(90), 0, 0) }
-            l.addView(Ico(this, 17, NEON[0], 2f).apply { loop = true }, LinearLayout.LayoutParams(dp(56), dp(56)))
-            l.addView(tv("جاري فحص الفيديو…", 15f, Color.WHITE, true), lp(w = -2, t = 16))
-            l.addView(tv("يتم جلب الجودات والتفاصيل", 12f, GRAY), lp(w = -2, t = 4))
-            l.addView(Bar(this), lp(h = dp(6), t = 18, s = 40, e = 40))
-            body.addView(l)
-            pool.execute {
-                try {
-                    val info = fetchInfo(url)
-                    var th = info.optString("thumbnail", "")
-                    if (!th.startsWith("http")) {
-                        val a = info.optJSONArray("thumbnails")
-                        th = if (a != null && a.length() > 0) a.getJSONObject(a.length() - 1).optString("url", "") else ""
-                    }
-                    val bmp = if (th.startsWith("http")) getBmp(th, url) else null
-                    ui.post { if (d.isShowing) fillDash(d, body, url, info, bmp) }
-                } catch (e: Exception) {
-                    val m = e.message ?: ""
-                    val raw = m.lines().lastOrNull { it.contains("ERROR") } ?: m.lines().lastOrNull { it.isNotBlank() } ?: "خطأ"
-                    ui.post { if (d.isShowing) showErr(d, body, url, raw) { load() } }
+    private fun scan(url: String) {
+        val g = ++scanGen
+        dash.removeAllViews()
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = shape(CARD, 24, 1, STROKE); setPadding(dp(20), dp(40), dp(20), dp(40)) }
+        l.addView(Ico(this, 17, NEON[0], 2f).apply { loop = true }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        l.addView(tv("جاري فحص الفيديو…", 15f, Color.WHITE, true), lp(w = -2, t = 14))
+        l.addView(tv("يتم جلب الجودات والتفاصيل", 12f, GRAY), lp(w = -2, t = 4))
+        l.addView(Bar(this), lp(h = dp(6), t = 18, s = 30, e = 30))
+        dash.addView(l)
+        pool.execute {
+            try {
+                val info = fetchInfo(url)
+                var th = info.optString("thumbnail", "")
+                if (!th.startsWith("http")) {
+                    val a = info.optJSONArray("thumbnails")
+                    th = if (a != null && a.length() > 0) a.getJSONObject(a.length() - 1).optString("url", "") else ""
                 }
+                val bmp = if (th.startsWith("http")) getBmp(th, url) else null
+                ui.post { if (g == scanGen) fillDash(url, info, bmp) }
+            } catch (e: Exception) {
+                val m = e.message ?: ""
+                val raw = m.lines().lastOrNull { it.contains("ERROR") } ?: m.lines().lastOrNull { it.isNotBlank() } ?: "خطأ"
+                ui.post { if (g == scanGen) showErr(url, raw) }
             }
         }
-        load()
     }
 
-    private fun showErr(d: Dialog, body: LinearLayout, url: String, raw: String, retry: () -> Unit) {
-        body.removeAllViews()
+    private fun showErr(url: String, raw: String) {
+        dash.removeAllViews()
         val (fr, auth) = friendly(raw)
-        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(70), 0, 0) }
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = shape(CARD, 24, 1, STROKE); setPadding(dp(20), dp(30), dp(20), dp(30)) }
         val ic = FrameLayout(this).apply { background = shape(al(NEON[1], 0x22), 40, 1, al(NEON[1], 0x88)) }
         ic.addView(Ico(this, 5, NEON[1], 2.2f), FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
         l.addView(ic, lp(w = dp(80), h = dp(80)))
         l.addView(tv(fr, 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, lp(t = 16))
         l.addView(tv(raw.replace("ERROR:", "").trim().take(140), 11f, GRAY).apply { gravity = Gravity.CENTER }, lp(t = 6))
         val r = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        r.addView(btn(10, "إعادة", NEON[0]) { retry() }, lp(w = -2, e = 8))
-        if (auth) r.addView(btn(9, "تحقق", NEON[3]) { openBrowser(loginUrl(url), saveUrls(url)) { retry() } }, lp(w = -2, e = 8))
-        r.addView(btn(4, "التقاط", NEON[2]) {
-            d.dismiss()
-            val j = Job(url, ++counter); j.q = QV[qi]; buildCard(j); updateEmpty()
+        r.addView(sm(btn(10, "إعادة", NEON[0]) { scan(url) }), lp(w = -2, e = 6))
+        if (auth) r.addView(sm(btn(9, "تحقق", NEON[3]) { openBrowser(loginUrl(url), saveUrls(url)) { scan(url) } }), lp(w = -2, e = 6))
+        r.addView(sm(btn(4, "التقاط", NEON[2]) {
+            val j = Job(url, ++counter); j.q = 1080; buildCard(j); updateEmpty()
             j.state = 4; j.msg = "افتح الفيديو في المتصفح ليتم التقاطه"; render(j); sniff(j)
-        }, lp(w = -2))
-        l.addView(r, lp(t = 22)); body.addView(l)
+        }), lp(w = -2))
+        l.addView(r, lp(t = 20)); dash.addView(l)
     }
 
-    private fun fillDash(d: Dialog, body: LinearLayout, url: String, info: JSONObject, bmp: Bitmap?) {
-        body.removeAllViews()
+    private fun fillDash(url: String, info: JSONObject, bmp: Bitmap?) {
+        dash.removeAllViews()
+        val body = dash
         val title = info.optString("title", "")
         val upl = info.optString("uploader", "").let { if (it.isEmpty() || it == "null") info.optString("channel", "") else it }.let { if (it == "null") "" else it }
         val dur = info.optDouble("duration", 0.0).toLong()
@@ -719,7 +726,7 @@ class MainActivity : Activity() {
 
         // تحليل الصيغ
         var audioBest = 0L; var aCodec = ""; var vCodec = ""; var topFps = 0; var bestH = 0
-        val sizes = java.util.TreeMap<Int, Long>(); val fpsM = HashMap<Int, Int>()
+        val sizes = HashMap<Int, Long>(); val fpsM = HashMap<Int, Int>()
         for (i in 0 until fm.length()) {
             val f = fm.getJSONObject(i)
             val vc = f.optString("vcodec", "none"); val ac = f.optString("acodec", "none")
@@ -740,8 +747,32 @@ class MainActivity : Activity() {
                 if (h >= bestH) { bestH = h; vCodec = vc.substringBefore('.') }
             }
         }
-        val heights = sizes.descendingKeySet().toList()
-        var sel = QV[qi].let { t -> if (t == -1) -1 else if (heights.isEmpty()) 4320 else (heights.firstOrNull { x -> x <= t } ?: heights.last()) }
+        val realH = sizes.keys.toList().sorted()
+        val unknown = realH.isEmpty()
+
+        // تقسيم الجودات إلى الفئات القياسية 144..8K
+        val avail = HashSet<Int>(); val bSize = HashMap<Int, Long>(); val bFps = HashMap<Int, Int>()
+        var prev = 0
+        for (s in QV) {
+            if (s < 0) continue
+            val inB = realH.filter { x -> x > prev && x <= s }
+            if (inB.isNotEmpty()) {
+                val top = inB.last()
+                avail.add(s); bSize[s] = sizes[top] ?: 0L; bFps[s] = fpsM[top] ?: 0
+            }
+            prev = s
+        }
+        val items = ArrayList<QI>()
+        if (unknown) items.add(QI(4320, "أفضل جودة", "تلقائي", true))
+        else for (s in QV) {
+            if (s < 0) continue
+            val on = avail.contains(s)
+            val sub = if (on) fmtSize(bSize[s] ?: 0L) + (if ((bFps[s] ?: 0) > 30) " • ${bFps[s]}fps" else "") else "غير متاح"
+            items.add(QI(s, qLabel(s), sub, on))
+        }
+        items.add(QI(-1, "MP3", "~" + fmtSize(audioBest), true))
+        val avl = QV.filter { x -> x > 0 && avail.contains(x) }
+        var sel = if (unknown) 4320 else (avl.filter { x -> x <= 1080 }.maxOrNull() ?: avl.minOrNull() ?: -1)
 
         // الصورة المصغرة
         val sw = resources.displayMetrics.widthPixels - dp(32)
@@ -781,32 +812,33 @@ class MainActivity : Activity() {
 
         // الجودات
         body.addView(tv("اختر الجودة", 15f, Color.WHITE, true), lp(t = 22, b = 8))
-        val items = ArrayList<Triple<Int, String, String>>()
-        if (heights.isEmpty()) items.add(Triple(4320, "أفضل جودة", "تلقائي"))
-        for (h in heights) items.add(Triple(h, qLabel(h), fmtSize(sizes[h] ?: 0L) + (if ((fpsM[h] ?: 0) > 30) " • ${fpsM[h]}fps" else "")))
-        items.add(Triple(-1, "MP3", "~" + fmtSize(audioBest)))
-        val chipV = ArrayList<Pair<LinearLayout, Int>>()
+        val chipV = ArrayList<Pair<LinearLayout, QI>>()
         var dlTxt: TextView? = null
         fun paint() {
             for (pr in chipV) {
-                val v = pr.first; val on = pr.second == sel
+                val v = pr.first; val qi = pr.second; val on = qi.h == sel && qi.on
                 v.background = if (on) grad(18) else shape(0x22FFFFFF, 18, 1, 0x44FFFFFF)
                 (v.getChildAt(0) as TextView).setTextColor(Color.WHITE)
                 (v.getChildAt(1) as TextView).setTextColor(if (on) Color.WHITE else GRAY)
+                v.alpha = if (qi.on) 1f else 0.35f
             }
-            dlTxt?.text = "تحميل بجودة " + (if (sel == 4320 && heights.isEmpty()) "أفضل متاح" else qLabel(sel))
+            dlTxt?.text = if (sel == 4320 && unknown) "تحميل بأفضل جودة متاحة" else "تحميل بجودة " + qLabel(sel)
         }
         for (rowItems in items.chunked(3)) {
             val r = LinearLayout(this)
             rowItems.forEachIndexed { i, item ->
                 val c = LinearLayout(this)
-                c.orientation = LinearLayout.VERTICAL; c.gravity = Gravity.CENTER; c.isClickable = true
+                c.orientation = LinearLayout.VERTICAL; c.gravity = Gravity.CENTER
                 c.setPadding(dp(6), dp(12), dp(6), dp(12))
-                c.addView(tv(item.second, 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
-                c.addView(tv(item.third, 10f, GRAY).apply { gravity = Gravity.CENTER })
-                val chosen = item.first
-                c.setOnClickListener { beep(); sel = chosen; paint() }
-                press(c); chipV.add(Pair(c, chosen))
+                c.addView(tv(item.label, 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+                c.addView(tv(item.sub, 10f, GRAY).apply { gravity = Gravity.CENTER })
+                if (item.on) {
+                    c.isClickable = true
+                    val chosen = item.h
+                    c.setOnClickListener { beep(); sel = chosen; paint() }
+                    press(c)
+                }
+                chipV.add(Pair(c, item))
                 r.addView(c, lp(w = 0, wt = 1f, e = if (i < 2) 8 else 0))
             }
             repeat(3 - rowItems.size) { r.addView(View(this), lp(w = 0, wt = 1f)) }
@@ -834,7 +866,8 @@ class MainActivity : Activity() {
 
         val dl = btn(0, "", Color.WHITE, true, true) {
             val j = Job(url, ++counter); j.q = sel; j.name = title.take(80); j.thumb = bmp
-            buildCard(j); updateEmpty(); run(j); d.dismiss(); toast("بدأ التحميل")
+            buildCard(j); updateEmpty(); run(j); toast("بدأ التحميل")
+            scrollV.post { scrollV.smoothScrollTo(0, dlHead.top) }
         }
         dl.setPadding(dp(14), dp(16), dp(14), dp(16))
         val dlLabel = tv("", 14f, Color.WHITE, true)
@@ -934,14 +967,6 @@ class MainActivity : Activity() {
     private fun remove(j: Job) { dropHist(j.id); list.removeView(j.card); jobs.remove(j); updateEmpty() }
 
     // ---------- downloads ----------
-    private fun startAll() {
-        if (!ready) { toast("المحرك قيد التحديث، انتظر لحظات"); return }
-        val urls = input.text.lines().map { it.trim() }.filter { it.startsWith("http") }.take(10)
-        if (urls.isEmpty()) { toast("الصق رابطاً صالحاً أولاً"); return }
-        input.setText("")
-        urls.forEach { val j = Job(it, ++counter); j.q = QV[qi]; buildCard(j); updateEmpty(); run(j) }
-    }
-
     private fun refreshService() {
         val it = Intent(this, KeepAlive::class.java)
         try { if (jobs.any { j -> j.state == 1 }) startForegroundService(it) else stopService(it) } catch (_: Exception) {}
